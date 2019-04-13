@@ -92,4 +92,39 @@ private boolean mIsPause = false;
 
 在PopupWindow显示时， 设置其进入动画， 但显示完后，去掉进入动画，设置其退出动画，这样同样能解决再次进入Activity时，不会执行进入动画（因为已经没有进入动画）；
 
-1. 分开styles.xml的动画：
+1. 先分开PopupWindow的进入退出动画;
+```xml
+    <!-- style.xml -->
+    <!-- Style for animating  popup. -->
+    <style name="PopupEnterAnimation">
+        <item name="android:windowEnterAnimation">@anim/popup_fade_in</item>
+    </style>
+    <style name="PopupExitAnimation">
+        <item name="android:windowExitAnimation">@anim/popup_fade_out</item>
+    </style>
+```
+
+2. 在显示Windows时， 设置进入动画，然后500毫秒后再设置为退出动画；
+```java
+    /**
+     * Update the popup window position base on the screen's rotation
+     * and the navigation bar's height.
+     */
+    private void updatePopupAtLocation() {
+        int marginBottom = mActivity.getResources()
+                .getDimensionPixelOffset(R.dimen.margin_bottom);
+        mPopupWindow.setAnimationStyle(R.style.PopupEnterAnimation);
+        mPopupWindow.showAtLocation(mAnchorView, Gravity.BOTTOM, 0, marginBottom );
+        ...
+        Handler delayHandler = new Handler();
+        delayHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                mPopupWindow.setAnimationStyle(R.style.PopupExitAnimation);
+                mPopupWindow.update();
+            }
+        }, 500);
+    }
+```
+
+
