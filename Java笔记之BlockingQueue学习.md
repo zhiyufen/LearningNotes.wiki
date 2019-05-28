@@ -27,11 +27,144 @@
 #### ArrayBlockingQueue<E>
 &emsp;&emsp;基于数组的阻塞队列实现，在ArrayBlockingQueue内部，维护了一个定长的数组，以便缓存队列中的数据对象，此队列按 FIFO（先进先出）原则对元素进行排序; 其内部没实现读写分离，也就意味着生产和消费者不能完全并行。
 
+##### 应用场景
+&emsp;&emsp;比如在Android源码中， 在PackageManagerServer的构造方法中，会进行解析某个文件夹APK及对解析后的信息进行处理；这时候会有一堆APK需要准备解析，在这里不可能直接启动一堆线程来解析；在这里可以使用线程池来固定最后几个线程在同步运行；
+&emsp;&emsp;但APK那么多，我们总等待所有解析完再处理这样的话，整个运行就阻塞了，但不处理完这些apk，也不能直接跳转到一个流程；
+&emsp;&emsp;所以最好的情况可以一边启动线程解析APK，一边可针对解析后的信息进行处理， 这样的话，整个解析的性能就提高了， 这时候就会用到ArrayBlockingQueue；
+
+```java
+//com.android.server.pm.PackageManagerService; 
+
+        try (ParallelPackageParser parallelPackageParser = new ParallelPackageParser(
+                mSeparateProcesses, mOnlyCore, mMetrics, mCacheDir,
+                mParallelPackageParserCallback)) {
+            // Submit files for parsing in parallel
+            int fileCount = 0;
+			//这里把apk文件解析的任务一个个提交到parallelPackageParser类进行解析；
+            for (File file : files) {
+				//检查是否apk文件
+                final boolean isPackage = (isApkFile(file) || file.isDirectory())
+                        && !PackageInstallerService.isStageName(file.getName());
+                if (!isPackage) {
+                    // Ignore entries which are not packages
+                    continue;
+                }
+                parallelPackageParser.submit(file, parseFlags);
+                fileCount++;
+            }
+
+            // Process results one by one
+            for (; fileCount > 0; fileCount--) {
+				//从parallelPackageParser中一个一个的提取解析APK后的结果，然后进行处理
+				//如果parallelPackageParser还没解析完，take()会进行阻塞，直接有结果返回；
+                ParallelPackageParser.ParseResult parseResult = parallelPackageParser.take();
+                //下面针对解析后的结果进行处理
+				...
+            }
+        }
+
+```
+&emsp;&emsp; 从上面代码来看， 一开始直接把所有apk解析的任务全部提交ParallelPackageParser中， 然后parallelPackageParser有解析数据后，一个个提取出来处理(这里不需要全部解析完，而是有一个数据就提取一个)；
+
+&emsp;&emsp;ParallelPackageParser的官方说明该类只是一个提供并发解析apk的帮助类而已，直接解析APK的是PackageParser类（这里我们不需要关心是怎样解析的）；接下来我们详细看看ParallelPackageParser的实现；
+
+```java
+//com.android.server.pm.ParallelPackageParser;
+
+    private static final int QUEUE_CAPACITY = 10;
+    private static final int MAX_THREADS = 4;
+	
+    //创建ArrayBlockingQueue，里面最多放10个数据；
+    private final BlockingQueue<ParseResult> mQueue = new ArrayBlockingQueue<>(QUEUE_CAPACITY);
+    //创建线程池，最多4个线程；
+    private final ExecutorService mService = ConcurrentUtils.newFixedThreadPool(MAX_THREADS,
+            "package-parsing-thread", Process.THREAD_PRIORITY_FOREGROUND);
+	
+	//存储解析APK后的数据的实体类
+	static class ParseResult {
+        PackageParser.Package pkg; // Parsed package
+        File scanFile; // File that was parsed
+        Throwable throwable; // Set if an error occurs during parsing
+    }
+
+```
+&emsp;&emsp; 我们要查看一下上面提交任务的部分源码：
+```java
+    /**
+     * Submits the file for parsing
+     * @param scanFile file to scan
+     * @param parseFlags parse falgs
+     */
+    public void submit(File scanFile, int parseFlags) {
+	//将解析的任务提交到线程池
+        mService.submit(() -> {//run()
+            ParseResult pr = new ParseResult();
+            Trace.traceBegin(TRACE_TAG_PACKAGE_MANAGER, "parallel parsePackage [" + scanFile + "]");
+            try {
+                PackageParser pp = new PackageParser();
+                pp.setSeparateProcesses(mSeparateProcesses);
+                pp.setOnlyCoreApps(mOnlyCore);
+                pp.setDisplayMetrics(mMetrics);
+                pp.setCacheDir(mCacheDir);
+                pp.setCallback(mPackageParserCallback);
+                pr.scanFile = scanFile;
+                pr.pkg = parsePackage(pp, scanFile, parseFlags);
+            } catch (Throwable e) {
+                pr.throwable = e;
+            } finally {
+                Trace.traceEnd(TRACE_TAG_PACKAGE_MANAGER);
+            }
+	    //把解析结果放入队列中，如果里面10个已满（我们上面定义了最大10个），则阻塞在这里进行等待，直到里面有元素被消费了，从而有空间可插入；
+            try {
+                mQueue.put(pr);
+            } catch (InterruptedException e) {//抛出异常后中断标示会被清除
+		//重新设置中断标示
+                Thread.currentThread().interrupt();
+                // Propagate result to callers of take().
+                // This is helpful to prevent main thread from getting stuck waiting on
+                // ParallelPackageParser to finish in case of interruption
+                mInterruptedInThread = Thread.currentThread().getName();
+            }
+        });
+    }
+	
+	//真正的解析工具是packageParser.parsePackage()完成，耗时点也就在这里；
+	@VisibleForTesting
+    protected PackageParser.Package parsePackage(PackageParser packageParser, File scanFile,
+            int parseFlags) throws PackageParser.PackageParserException {
+        return packageParser.parsePackage(scanFile, parseFlags, true /* useCaches */);
+    }
+```
+&emsp;&emsp;
+
+```java
+    /**
+     * Take the parsed package from the parsing queue, waiting if necessary until the element
+     * appears in the queue.
+     * @return parsed package
+     */
+    public ParseResult take() {
+        try {
+            if (mInterruptedInThread != null) {
+                throw new InterruptedException("Interrupted in " + mInterruptedInThread);
+            }
+	    //提取数据，如果没数据，刚阻塞在此等待直到有数据为至；
+            return mQueue.take();
+        } catch (InterruptedException e) {
+            // We cannot recover from interrupt here
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+```
+
+
 #### LinkedBlockingQueue<E>
 &emsp;&emsp;基于链表、任选范围的阻塞双端队列，同ArrayBlockingQueue类似，其内部也维持着一个数据缓冲队列（该队列由一个链表构成），此队列按 FIFO（先进先出）排序元素; LinkedBlockingQueue之所以能够高效地处理并发数据，是因为其内部实现采用分离锁（读写分离两个锁），从而实现生产者和消费者操作完全并行运行。可选的容量范围构造方法参数作为防止队列过度扩展的一种方法。如果未指定容量，则它等于 Integer.MAX_VALUE。
 
 #### SynchronousQueue<E>
 &emsp;&emsp;一种没有缓冲的队列，生产者产生的数据直接会被消费者获取并且立刻消费; 实际上它不是一个真正的队列，因为它不会为队列中元素维护存储空间。与其他队列不同的是，它维护一组线程，这些线程在等待着把元素加入或移出队列。
+
 &emsp;&emsp;比如我们经常说一手交钱一手交货， 要两边人马分别到齐才能进行交易， 任何一边提交到，只能在那里阻塞进行等待；
 
 ##### 应用场景
