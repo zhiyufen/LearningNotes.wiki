@@ -86,13 +86,14 @@ public @interface SuppressWarnings {
 &emsp;&emsp;@Target表示该注解类型的所使用的程序元素类型。当注解类型声明中没有@Target元注解，则默认为可适用所有的程序元素。如果存在指定的@Target元注解，则编译器强制实施相应的使用限制。关于程序元素(ElementType)是枚举类型，共定义8种程序元素：
 
 ```
-　CONSTRUCTOR:用于构造方法
-　FIELD:用于字段声明（包括枚举常量）
-　LOCAL_VARIABLE:用于描述局部变量
-　METHOD:用于方法声明
-　PACKAGE:用于包声明
-　PARAMETER:用于参数声明
-　TYPE:用于描述类、接口(包括注解类型) 或enum声明
+ElementType.ANNOTATION_TYPE   给一个注解进行注解
+ElementType.CONSTRUCTOR       给构造方法进行注解
+ElementType.FIELD             给属性进行注解
+ElementType.LOCAL_VARIABLE    给局部变量进行注解
+ElementType.METHOD            给方法进行注解
+ElementType.PACKAGE           给一个包进行注解
+ElementType.PARAMETER         给一个方法内的参数进行注解
+ElementType.TYPE              给一个类型进行注解，比如类、接口、枚举
 ```
 #### @Repeatable
 
@@ -369,8 +370,62 @@ XmlRes	              xml资源
 
 &emsp;&emsp;假设你定义了一个方法返回一个值，你期望调用者用这个值做些事情，那么你可以使用@CheckResult注解标注这个方法，强制用户定义一个相应的返回值，使用它！
 
+## 自定义注解
+
+### 定义
+&emsp;&emsp;注解通过 @interface 关键字进行定义。
+```java
+public @interface TestAnnotation {
+
+}
+```
+###	注解的属性
+
+&emsp;&emsp;注解的属性也叫做成员变量。注解只有成员变量，没有方法。注解的成员变量在注解的定义中以“无形参的方法”形式来声明，其方法名定义了该成员变量的名字，其返回值定义了该成员变量的类型。
+
+```java
+@Target(ElementType.TYPE)
+@Retention(RetentionPolicy.RUNTIME)
+public @interface TestAnnotation {
+    int id();
+    String msg();
+}
+```
+
+&emsp;&emsp;上面代码定义了 TestAnnotation 这个注解中拥有 id 和 msg 两个属性。在使用的时候，我们应该给它们进行赋值。赋值的方式是在注解的括号内以 value=”” 形式，多个属性之前用 "," 隔开。
+
+```java
+@TestAnnotation(id=3,msg="hello annotation")
+public class Test {
+  
+}
+```
+
+&emsp;&emsp;需要注意的是，在注解中定义属性时它的类型必须是 8 种基本数据类型外加 类、接口、注解及它们的数组。注解中属性可以有默认值，默认值需要用 default 关键值指定。
+
+### 注解的提取
+&emsp;&emsp;当开发者使用了Annotation 修饰了类、方法、Field 等成员之后，这些 Annotation 不会自己生效，必须由开发者提供相应的代码来提取并处理 Annotation 信息。这些处理提取和处理 Annotation 的代码统称为 APT（Annotation Processing Tool)。
+&emsp;&emsp;简单核心来讲分两个步骤：
+1. 注解通过反射获取。首先可以通过 Class 对象的 isAnnotationPresent() 方法判断它是否应用了某个注解。
+2. 然后通过 getAnnotation() 方法来获取 Annotation 对象或getAnnotations() 方法。
+
+```java
+	void onBtnTestClick(View view) {
+        Method[] methods = getClass().getDeclaredMethods();
+        for (Method method : methods) {
+            if (method.isAnnotationPresent(TestAnnotation.class)) {
+                TestAnnotation ano = method.getAnnotation(TestAnnotation.class);
+                mTv.append(ano.id() + "---->" + ano.msg());
+            }
+        }
+    }
+
+```
+具体如何使用APT，请参考 Androi笔记之APT编译时注解(学习后补上)
+
 本文笔记来源来由：
 
     https://blog.csdn.net/wzgiceman/article/details/53406248
     https://blog.csdn.net/wzgiceman/article/details/53483665
+    https://blog.csdn.net/walk_man_3/article/details/79480326
     https://www.cnblogs.com/peida/archive/2013/04/24/3036689.html
