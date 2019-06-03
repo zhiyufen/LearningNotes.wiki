@@ -1,3 +1,8 @@
+注解有许多用处:
+1. 提供信息给编译器： 编译器可以利用注解来探测错误和警告信息;
+2. 编译阶段时的处理： 软件工具可以用来利用注解信息来生成代码、Html文档或者做其它相应处理;
+3. 运行时的处理： 某些注解可以在程序运行的时候接受代码的提取
+
 ## Java注解
 &emsp;&emsp;在Java中，注解(Annotation)引入始于Java5，用来描述Java代码的元信息，通常情况下注解不会直接影响代码的执行，尽管有些注解可以用来做到影响代码执行.
 
@@ -10,6 +15,7 @@
 | Inherited  | 表示注解类型能被自动继承                              |
 | Retention  | 表示注解类型的存活时长                               |
 | Target     | 表示注解类型所适用的程序元素的种类                         |
+| Repeatable | 表示注解在重复使用                         |
 
 #### Documented
 &emsp;&emsp;@Documented是一个标记注解，没有成员。使用带有该元注解的注解时，如果类型声明是用Documented来注解的，这种类型的注解被作为被标注的程序成员的公共API；
@@ -88,6 +94,31 @@ public @interface SuppressWarnings {
 　PARAMETER:用于参数声明
 　TYPE:用于描述类、接口(包括注解类型) 或enum声明
 ```
+#### @Repeatable
+
+&emsp;&emsp;Repeatable 是可重复的意思，@Repeatable 是 Java 1.8 才加进来的， 通常是注解的值可以同时取多个。
+
+```java
+@interface Persons {
+    Person[]  value();
+}
+  
+  
+@Repeatable(Persons.class)
+@interface Person{
+    String role default "";
+}
+  
+  
+@Person(role="artist")
+@Person(role="coder")
+@Person(role="PM")
+public class SuperMan{
+  
+}
+
+```
+
 
 ### Java内置注解
 
@@ -97,6 +128,10 @@ public @interface SuppressWarnings {
 @Override
 
 @SuppressWarnings
+
+@SafeVarargs
+
+@FunctionalInterface
 ```
 
 #### @Deprecated
@@ -195,6 +230,13 @@ compile 'com.android.support:support-annotations:latest.integration'
 ```
 
 &emsp;&emsp;注意：很多包已经引入了support-annotations,没必要再次引入， 比如appcompat；
+
+#### @SafeVarargs
+&emsp;&emsp;参数安全类型注解。它的目的是提醒开发者不要用参数做一些不安全的操作,它的存在会阻止编译器产生 unchecked 这样的警告。它是在 Java 1.7 的版本中加入的。
+
+####  @FunctionalInterface
+&emsp;&emsp;函数式接口注解，这个是 Java 1.8 版本引入的新特性。函数式编程很火，所以 Java 8 也及时添加了这个特性。函数式接口 (Functional Interface) 就是一个具有一个方法的普通接口。
+
 
 ### 使用
 
@@ -327,7 +369,7 @@ XmlRes	              xml资源
 
 &emsp;&emsp;假设你定义了一个方法返回一个值，你期望调用者用这个值做些事情，那么你可以使用@CheckResult注解标注这个方法，强制用户定义一个相应的返回值，使用它！
 
-本文做笔记来源来由：
+本文笔记来源来由：
 
     https://blog.csdn.net/wzgiceman/article/details/53406248
     https://blog.csdn.net/wzgiceman/article/details/53483665
